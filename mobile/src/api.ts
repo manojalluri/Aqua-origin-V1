@@ -102,5 +102,19 @@ export function useSubmit() {
       setBusy(false);
     }
   };
-  return { busy, error, fields, run };
+  const fail = (message: string, fieldErrors: Record<string, string> = {}) => {
+    setError(message);
+    setFields(fieldErrors);
+  };
+  const clearField = (key: string) => {
+    setFields((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setError("");
+  };
+  const reset = () => { setError(""); setFields({}); };
+  return { busy, error, fields, run, fail, clearField, reset };
 }

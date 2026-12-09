@@ -1,13 +1,15 @@
 "use client";
 import { useState } from "react";
-import { Camera, LogOut, Phone, User } from "lucide-react";
+import { Camera, Eye, EyeOff, LogOut, Phone, User } from "lucide-react";
 import { api, changed, useApi, useSubmit } from "@/lib/client";
 import { fmtDate } from "@/lib/shared";
+import { hasErrors, validateConfirmPassword, validateEmail, validateMobile, validateOtp, validatePassword, validateProfileFields } from "@/lib/validation";
+import { LocationFields } from "@/components/LocationFields";
 import { OtpField } from "@/components/OtpField";
 import { Alert, btn, Button, Card, CardTitle, Confirm, Details, ErrorState, Input, Loading, Modal, PageHeader, Textarea, useToast } from "@/components/ui";
 
-type Profile = { name: string; mobile: string; created_at: string; village: string; mandal: string; district: string; state: string; address: string; photo: string | null; otp: boolean };
-const FIELDS = ["name", "village", "mandal", "district", "state", "address"] as const;
+type Profile = { name: string; mobile: string; email: string; created_at: string; village: string; mandal: string; district: string; state: string; address: string; photo: string | null; otp: boolean };
+const FIELDS = ["name", "email", "village", "mandal", "district", "state", "address"] as const;
 
 /** Shrink the photo on the phone before upload. */
 async function shrink(file: File) {
@@ -24,10 +26,11 @@ export default function ProfilePage() {
   const company = useApi<{ company: { phone: string; email: string; address: string } }>("public/info");
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
   const [dialog, setDialog] = useState<"mobile" | "password" | "logout" | null>(null);
-  const [form, setForm] = useState({ mobile: "", otp: "", password: "", current: "" });
+  const [form, setForm] = useState({ mobile: "", otp: "", password: "", confirmPassword: "", current: "" });
+  const [showPw, setShowPw] = useState(false);
   const f = useSubmit();
   const toast = useToast();
-  const open = (d: typeof dialog) => (f.reset(), setForm({ mobile: "", otp: "", password: "", current: "" }), setDialog(d));
+  const open = (d: typeof dialog) => (f.reset(), setShowPw(false), setForm({ mobile: "", otp: "", password: "", confirmPassword: "", current: "" }), setDialog(d));
 
   if (loading) return <Loading />;
   if (error || !p) return <ErrorState message={error!} retry={reload} />;
@@ -76,13 +79,38 @@ export default function ProfilePage() {
       {edit ? (
         <Card>
           <CardTitle>Edit details</CardTitle>
-          <form noValidate className="space-y-3" onSubmit={(e) => (e.preventDefault(), save(undefined, edit))}>
-            {FIELDS.map((k) => {
-              const props = { label: k === "name" ? "Full name" : k === "address" ? "Full address" : k[0].toUpperCase() + k.slice(1), name: k, value: edit[k], error: f.fields[k] };
-              return k === "address"
-                ? <Textarea key={k} {...props} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
-                : <Input key={k} {...props} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />;
-            })}
+          <form noValidate className="space-y-3" onSubmit={(e) => {
+            e.preventDefault();
+            const errs = validateProfileFields({
+              name: edit.name ?? "",
+              state: edit.state ?? "",
+              district: edit.district ?? "",
+              mandal: edit.mandal ?? "",
+              village: edit.village ?? "",
+              address: edit.address ?? "",
+            });
+            const emailErr = validateEmail(edit.email ?? "");
+            if (emailErr) errs.email = emailErr;
+            if (hasErrors(errs)) {
+              f.fail("Please check the highlighted fields.", errs);
+              return;
+            }
+            save(undefined, edit);
+          }}>
+            <Input label="Full name" name="name" value={edit.name} error={f.fields.name}
+              onChange={(e) => { setEdit({ ...edit, name: e.target.value }); f.clearField("name"); }} />
+            <Input label="Email address" name="email" type="email" value={edit.email ?? ""} error={f.fields.email}
+              onChange={(e) => { setEdit({ ...edit, email: e.target.value }); f.clearField("email"); }} />
+            <LocationFields
+              value={{ state: edit.state, district: edit.district, mandal: edit.mandal, village: edit.village }}
+              errors={f.fields}
+              onChange={(patch) => {
+                setEdit({ ...edit, ...patch });
+                for (const k of Object.keys(patch)) f.clearField(k);
+              }}
+            />
+            <Textarea label="Full address" name="address" value={edit.address} error={f.fields.address}
+              onChange={(e) => { setEdit({ ...edit, address: e.target.value }); f.clearField("address"); }} />
             <Alert>{f.error}</Alert>
             <div className="flex gap-2">
               <Button type="submit" busy={f.busy}>Save changes</Button>
@@ -95,7 +123,7 @@ export default function ProfilePage() {
           <CardTitle action={<Button variant="secondary" size="sm" onClick={() => (f.reset(), setEdit(values()))}>Edit</Button>}>My details</CardTitle>
           <Alert>{f.error}</Alert>
           <Details items={[
-            ["Full name", p.name], ["Mobile number", p.mobile], ["Village", p.village], ["Mandal", p.mandal],
+            ["Full name", p.name], ["Mobile number", p.mobile], ["Email address", p.email || "Not set"], ["Village", p.village], ["Mandal", p.mandal],
             ["District", p.district], ["State", p.state], ["Full address", p.address], ["Account created", fmtDate(p.created_at)],
           ]} />
         </Card>
@@ -128,6 +156,16 @@ export default function ProfilePage() {
           ) : (
             <form noValidate className="space-y-3" onSubmit={(e) => {
               e.preventDefault();
+              const errs: Record<string, string> = {};
+              const mobileErr = validateMobile(form.mobile);
+              if (mobileErr) errs.mobile = mobileErr;
+              const otpErr = validateOtp(form.otp);
+              if (otpErr) errs.otp = otpErr;
+              if (!form.password) errs.password = "Password is required";
+              if (hasErrors(errs)) {
+                f.fail("Please check the highlighted fields.", errs);
+                return;
+              }
               f.run(async () => {
                 await api("farmer/profile/mobile", "POST", { mobile: form.mobile, otp: form.otp, password: form.password });
                 await reload();
@@ -136,9 +174,12 @@ export default function ProfilePage() {
               });
             }}>
               <Input label="New mobile number" type="tel" inputMode="numeric" maxLength={10} value={form.mobile} error={f.fields.mobile}
-                onChange={(e) => setForm({ ...form, mobile: e.target.value.replace(/\D/g, "") })} />
-              <OtpField path="farmer/profile/otp" payload={{ mobile: form.mobile }} value={form.otp} error={f.fields.otp} onChange={(otp) => setForm((x) => ({ ...x, otp }))} />
-              <Input label="Your password" type="password" value={form.password} error={f.fields.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+                onChange={(e) => { setForm({ ...form, mobile: e.target.value.replace(/\D/g, "") }); f.clearField("mobile"); }} />
+              <OtpField target="mobile" path="farmer/profile/otp" payload={{ mobile: form.mobile }} value={form.otp} error={f.fields.otp}
+                onChange={(otp) => { setForm((x) => ({ ...x, otp })); f.clearField("otp"); }}
+                onTargetError={(msg) => f.fail("Please check the highlighted fields.", { ...f.fields, mobile: msg })} />
+              <Input label="Your password" type="password" value={form.password} error={f.fields.password}
+                onChange={(e) => { setForm({ ...form, password: e.target.value }); f.clearField("password"); }} />
               <Alert>{f.error}</Alert>
               <Button type="submit" busy={f.busy} className="w-full">Verify and change</Button>
             </form>
@@ -149,14 +190,37 @@ export default function ProfilePage() {
         <Modal title="Change password" onClose={() => setDialog(null)}>
           <form noValidate className="space-y-3" onSubmit={(e) => {
             e.preventDefault();
+            const errs: Record<string, string> = {};
+            if (!form.current) errs.current = "Enter your current password";
+            const pwErr = validatePassword(form.password);
+            if (pwErr) errs.password = pwErr;
+            else if (form.current === form.password) errs.password = "Choose a different password from your current one";
+            const confirmErr = validateConfirmPassword(form.password, form.confirmPassword);
+            if (confirmErr) errs.confirmPassword = confirmErr;
+            if (hasErrors(errs)) {
+              f.fail("Please check the highlighted fields.", errs);
+              return;
+            }
             f.run(async () => {
-              await api("farmer/password", "POST", { current: form.current, password: form.password });
+              await api("farmer/password", "POST", { current: form.current, password: form.password, confirmPassword: form.confirmPassword });
               setDialog(null);
               toast("Password changed");
             });
           }}>
-            <Input label="Current password" type="password" autoComplete="current-password" value={form.current} error={f.fields.current} onChange={(e) => setForm({ ...form, current: e.target.value })} />
-            <Input label="New password" type="password" autoComplete="new-password" value={form.password} error={f.fields.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            <Input label="Current password" type="password" autoComplete="current-password" value={form.current} error={f.fields.current}
+              onChange={(e) => { setForm({ ...form, current: e.target.value }); f.clearField("current"); }} />
+            <Input label="New password" type={showPw ? "text" : "password"} autoComplete="new-password"
+              hint="At least 8 characters, with a letter and a number."
+              action={
+                <button type="button" aria-label={showPw ? "Hide password" : "Show password"} onClick={() => setShowPw(!showPw)} className="grid size-9 place-items-center rounded-lg text-muted hover:bg-mist">
+                  {showPw ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
+                </button>
+              }
+              value={form.password} error={f.fields.password}
+              onChange={(e) => { setForm({ ...form, password: e.target.value }); f.clearField("password"); }} />
+            <Input label="Confirm new password" type={showPw ? "text" : "password"} autoComplete="new-password"
+              value={form.confirmPassword} error={f.fields.confirmPassword}
+              onChange={(e) => { setForm({ ...form, confirmPassword: e.target.value }); f.clearField("confirmPassword"); }} />
             <Alert>{f.error}</Alert>
             <Button type="submit" busy={f.busy} className="w-full">Change password</Button>
           </form>

@@ -85,5 +85,18 @@ export function useSubmit() {
       setBusy(false);
     }
   };
-  return { busy, error, fields, run, reset: () => (setError(""), setFields({})) };
+  const fail = (message: string, fieldErrors: Record<string, string> = {}) => {
+    setError(message);
+    setFields(fieldErrors);
+  };
+  const clearField = (key: string) => {
+    setFields((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setError("");
+  };
+  return { busy, error, fields, run, fail, clearField, reset: () => (setError(""), setFields({})) };
 }

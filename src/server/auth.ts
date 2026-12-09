@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { q } from "./db";
 import { HttpError } from "./http";
+import { mailEnabled, sendMail } from "./mail";
 import type { SessionUser } from "@/lib/shared";
 
 // Farmers and admins use separate cookies so both can be open in one browser.
@@ -66,21 +67,26 @@ export const recordAttempt = (key: string) => q("INSERT INTO auth_attempts (key)
 export const clearAttempts = (key: string) => q("DELETE FROM auth_attempts WHERE key = $1", [key]);
 
 // ---- One-time passwords ----
-export type OtpPurpose = "register" | "reset" | "mobile";
+export type OtpPurpose = "register" | "reset" | "mobile" | "email_reset";
 export const otpEnabled = () => ["console", "webhook"].includes(process.env.SMS_PROVIDER ?? "");
 
-export async function sendOtp(mobile: string, purpose: OtpPurpose) {
-  if (!otpEnabled()) throw new HttpError(503, "SMS verification is not available yet.");
-  const [recent] = await q("SELECT 1 FROM otp_codes WHERE mobile = $1 AND purpose = $2 AND sent_at > now() - interval '30 seconds'", [mobile, purpose]);
+async function storeOtp(key: string, purpose: OtpPurpose, throttleKey: string) {
+  const [recent] = await q("SELECT 1 FROM otp_codes WHERE mobile = $1 AND purpose = $2 AND sent_at > now() - interval '30 seconds'", [key, purpose]);
   if (recent) throw new HttpError(429, "A code was just sent. Please wait 30 seconds.");
-  await throttle(`otp:${mobile}`, 5);
-  await recordAttempt(`otp:${mobile}`);
+  await throttle(throttleKey, 5);
+  await recordAttempt(throttleKey);
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await q(
     `INSERT INTO otp_codes (mobile, purpose, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '10 minutes')
      ON CONFLICT (mobile, purpose) DO UPDATE SET code_hash = $3, attempts = 0, expires_at = now() + interval '10 minutes', sent_at = now()`,
-    [mobile, purpose, sha(code)],
+    [key, purpose, sha(code)],
   );
+  return code;
+}
+
+export async function sendOtp(mobile: string, purpose: OtpPurpose) {
+  if (!otpEnabled()) throw new HttpError(503, "SMS verification is not available yet.");
+  const code = await storeOtp(mobile, purpose, `otp:${mobile}`);
   const message = `Your Aqua Origin verification code is ${code}. It expires in 10 minutes.`;
   if (process.env.SMS_PROVIDER === "console") {
     console.log(`[aqua-origin OTP] ${mobile} (${purpose}): ${code}`);
@@ -92,6 +98,22 @@ export async function sendOtp(mobile: string, purpose: OtpPurpose) {
     body: JSON.stringify({ mobile, code, message }),
   });
   if (!res.ok) throw new HttpError(502, "Could not send the SMS. Please try again.");
+}
+
+export async function sendEmailResetOtp(email: string, name?: string) {
+  if (!mailEnabled()) throw new HttpError(503, "Email password recovery is not configured yet.");
+  const key = email.trim().toLowerCase();
+  const code = await storeOtp(key, "email_reset", `otp:email:${key}`);
+  const greeting = name ? `Hello ${name},` : "Hello,";
+  const text = `${greeting}\n\nYour Aqua Origin password recovery code is: ${code}\n\nThis code expires in 10 minutes. If you did not request a password reset, you can safely ignore this email.\n\n— Aqua Origin`;
+  const html = `<div style="font-family:sans-serif;max-width:480px;margin:auto;padding:20px;color:#0d2228">
+    <h2 style="color:#0b7285;margin-top:0">Aqua Origin Password Recovery</h2>
+    <p>${greeting}</p>
+    <p>Use the verification code below to reset your password:</p>
+    <p style="font-size:28px;font-weight:800;letter-spacing:6px;background:#f4faf9;padding:14px 18px;border-radius:12px;text-align:center;color:#062f3a">${code}</p>
+    <p style="color:#4b666b;font-size:13px">This code expires in 10 minutes. If you did not request a password reset, please ignore this email.</p>
+  </div>`;
+  await sendMail({ to: key, subject: "Aqua Origin – Password Recovery Code", text, html });
 }
 
 export async function consumeOtp(mobile: string, purpose: OtpPurpose, code: string | undefined) {

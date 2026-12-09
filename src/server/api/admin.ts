@@ -55,7 +55,7 @@ export const adminRoutes: Route[] = [
   ["GET", "admin/dashboard", admin(async (_r, { user }) => {
     const [{ farmers }] = await q(`SELECT count(*)::int AS farmers ${FARMER}`);
     const allowed = [
-      ...(can(user, "farmers") ? ["farmer_registered", "farmer_mobile_changed", "farmer_status", "farmer_account"] : []),
+      ...(can(user, "farmers") ? ["farmer_registered", "farmer_mobile_changed", "farmer_status", "farmer_account", "password_reset_requested"] : []),
       ...(can(user, "requests") ? ["request_received", "request_status", "request_remarks", "report_export"] : []),
       ...(can(user, "prices") ? ["price_updated"] : []),
       ...(can(user, "notifications") ? ["notification_published", "notification_archived", "notification_deleted"] : []),
@@ -97,7 +97,7 @@ export const adminRoutes: Route[] = [
     const search = (sp.get("search") ?? "").trim().slice(0, 60);
     if (search) {
       const n = args.push(like(search));
-      where.push(`(u.name ILIKE $${n} OR u.mobile ILIKE $${n})`);
+      where.push(`(u.name ILIKE $${n} OR u.mobile ILIKE $${n} OR COALESCE(u.email, '') ILIKE $${n})`);
     }
     for (const key of ["district", "mandal", "village"]) {
       const v = sp.get(key);
@@ -112,12 +112,17 @@ export const adminRoutes: Route[] = [
       args,
     );
     const places = await q("SELECT DISTINCT district, mandal, village FROM farmer_profiles ORDER BY district, mandal, village LIMIT 5000");
-    return { items, total, page, size, places };
+    const resetRequests = await q(
+      `SELECT r.id, r.user_id, r.note, r.created_at, u.name, u.mobile
+       FROM password_reset_requests r JOIN users u ON u.id = r.user_id
+       WHERE r.status = 'pending' ORDER BY r.created_at DESC LIMIT 20`,
+    );
+    return { items, total, page, size, places, resetRequests };
   })],
 
   ["GET", "admin/farmers/:id", adminCan("farmers", async (_r, { user, params }) => {
     const id = idParam(params.id);
-    const [f] = await q(`SELECT u.id, u.name, u.mobile, u.is_active, u.created_at, p.village, p.mandal, p.district, p.state, p.address, p.photo ${FARMER} AND u.id = $1`, [id]);
+    const [f] = await q(`SELECT u.id, u.name, u.mobile, COALESCE(u.email, '') AS email, u.is_active, u.created_at, p.village, p.mandal, p.district, p.state, p.address, p.photo ${FARMER} AND u.id = $1`, [id]);
     if (!f) throw notFound("Farmer");
     const requests = await q(
       `SELECT id, request_number, prawn_count, quantity_kg::float AS quantity_kg, expected_harvest_date, created_at, status
@@ -144,19 +149,29 @@ export const adminRoutes: Route[] = [
     const d = await body(req, z.object({ mobile: V.mobile.optional(), password: V.password.optional() }));
     if (!d.mobile && !d.password) throw new HttpError(400, "Nothing to change.");
     const hash = d.password ? await hashPassword(d.password) : null;
+    let targetMobile = d.mobile ?? "";
     try {
       await tx(async (q) => {
         const [f] = await q("SELECT name, mobile FROM users WHERE id = $1 AND role = 'farmer' FOR UPDATE", [id]);
         if (!f) throw notFound("Farmer");
+        targetMobile = d.mobile ?? f.mobile;
         await q("UPDATE users SET mobile = COALESCE($2, mobile), password_hash = COALESCE($3, password_hash) WHERE id = $1", [id, d.mobile ?? null, hash]);
         await q("DELETE FROM sessions WHERE user_id = $1", [id]);
+        if (d.password) {
+          await q("UPDATE password_reset_requests SET status = 'resolved', resolved_by = $2, resolved_at = now() WHERE user_id = $1 AND status = 'pending'", [id, user.id]);
+        }
         await logActivity(q, user, "farmer_account", `${d.password ? "Reset password" : "Changed mobile number"} for ${f.name}`);
       });
     } catch (e) {
       if (isUniqueViolation(e)) throw new HttpError(409, "That number is already registered.", { mobile: "Already registered" });
       throw e;
     }
-    await clearAttempts(`login:farmer:${d.mobile ?? ""}`);
+    if (targetMobile) await clearAttempts(`login:farmer:${targetMobile}`);
+  })],
+
+  ["POST", "admin/password-resets/:id/dismiss", adminCan("farmers", async (_req, { user, params }) => {
+    const id = idParam(params.id);
+    await q("UPDATE password_reset_requests SET status = 'dismissed', resolved_by = $2, resolved_at = now() WHERE id = $1 AND status = 'pending'", [id, user.id]);
   })],
 
   ["GET", "admin/reports", adminCan("requests", async (req) => {

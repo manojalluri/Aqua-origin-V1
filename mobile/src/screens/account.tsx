@@ -3,6 +3,8 @@ import { Pressable, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api, useApi, useSubmit } from "../api";
 import { dateTime } from "../format";
+import { LocationFields } from "../locationPicker";
+import { hasErrors, validateConfirmPassword, validateEmail, validatePassword, validateProfileFields } from "../validation";
 import { useApp } from "../nav";
 import { BackTitle, Button, C, Card, Chips, Field, Gate, H1, H2, Muted, Note, Pill, Row, Screen, T } from "../ui";
 
@@ -86,7 +88,7 @@ export function Profile() {
           const p = profile.data;
           return (
             <Card label="Edit profile" onPress={() => app.go("editProfile")} style={{ paddingVertical: 6, gap: 0 }}>
-              {([["Farmer name", p.name], ["Mobile number", p.mobile], ["Full address", p.address], ["Village", p.village], ["Mandal", p.mandal], ["District", p.district], ["State", p.state]] as const).map(([k, v]) => <Row key={k} label={k} value={v} pad={12} size={14} />)}
+              {([["Farmer name", p.name], ["Mobile number", p.mobile], ["Email address", p.email || "Not set"], ["Full address", p.address], ["Village", p.village], ["Mandal", p.mandal], ["District", p.district], ["State", p.state]] as const).map(([k, v]) => <Row key={k} label={k} value={v} pad={12} size={14} />)}
             </Card>
           );
         }}
@@ -103,12 +105,16 @@ export function Profile() {
 export function EditProfile() {
   const profile = useApi<any>("farmer/profile");
   const [d, setD] = useState<any>(null);
-  const [pw, setPw] = useState({ current: "", password: "" });
+  const [pw, setPw] = useState({ current: "", password: "", confirmPassword: "" });
   const [saved, setSaved] = useState("");
   const f = useSubmit();
   const p = useSubmit();
   useEffect(() => { if (profile.data && !d) setD(profile.data); }, [profile.data, d]);
-  const set = (k: string) => (v: string) => { setD({ ...d, [k]: v }); setSaved(""); };
+  const updateProfile = (patch: Record<string, string>) => {
+    setD({ ...d, ...patch });
+    setSaved("");
+    for (const k of Object.keys(patch)) f.clearField(k);
+  };
 
   return (
     <Screen>
@@ -117,21 +123,61 @@ export function EditProfile() {
         {() => (
           <>
             <Card>
-              {([["name", "Full name"], ["village", "Village"], ["mandal", "Mandal"], ["district", "District"], ["state", "State"], ["address", "Full address"]] as const).map(([k, label]) => (
-                <Field key={k} label={label} value={d[k]} onChangeText={set(k)} error={f.fields[k]} multiline={k === "address"} />
-              ))}
+              <Field label="Full name" value={d.name} onChangeText={(v) => updateProfile({ name: v })} error={f.fields.name} />
+              <Field label="Email address" keyboardType="email-address" autoCapitalize="none" value={d.email ?? ""} onChangeText={(v) => updateProfile({ email: v })} error={f.fields.email} />
+              <LocationFields
+                value={{ state: d.state ?? "", district: d.district ?? "", mandal: d.mandal ?? "", village: d.village ?? "" }}
+                errors={f.fields}
+                onChange={updateProfile}
+              />
+              <Field label="Full address" value={d.address} onChangeText={(v) => updateProfile({ address: v })} error={f.fields.address} multiline />
               {f.error ? <Note kind="error">{f.error}</Note> : null}
-              <Button label="Save profile" busy={f.busy} onPress={() => f.run(async () => {
-                await api("farmer/profile", "PUT", { name: d.name, village: d.village, mandal: d.mandal, district: d.district, state: d.state, address: d.address });
-                setSaved("Profile saved.");
-              })} />
+              <Button label="Save profile" busy={f.busy} onPress={() => {
+                const errs = validateProfileFields({
+                  name: d.name ?? "",
+                  state: d.state ?? "",
+                  district: d.district ?? "",
+                  mandal: d.mandal ?? "",
+                  village: d.village ?? "",
+                  address: d.address ?? "",
+                });
+                const emailErr = validateEmail(d.email ?? "");
+                if (emailErr) errs.email = emailErr;
+                if (hasErrors(errs)) {
+                  f.fail("Please check the highlighted fields.", errs);
+                  return;
+                }
+                f.run(async () => {
+                  await api("farmer/profile", "PUT", { name: d.name, email: (d.email ?? "").trim().toLowerCase(), village: d.village, mandal: d.mandal, district: d.district, state: d.state, address: d.address });
+                  setSaved("Profile saved.");
+                });
+              }} />
             </Card>
             <Card>
               <H2>Change password</H2>
-              <Field label="Current password" secureTextEntry value={pw.current} onChangeText={(v) => setPw({ ...pw, current: v })} error={p.fields.current} />
-              <Field label="New password" secureTextEntry value={pw.password} onChangeText={(v) => setPw({ ...pw, password: v })} error={p.fields.password} />
+              <Field label="Current password" secureTextEntry value={pw.current} onChangeText={(v) => { setPw({ ...pw, current: v }); p.clearField("current"); }} error={p.fields.current} />
+              <Field label="New password" secureTextEntry value={pw.password} onChangeText={(v) => { setPw({ ...pw, password: v }); p.clearField("password"); }} error={p.fields.password} />
+              <T s={12} c={C.muted}>At least 8 characters, with a letter and a number.</T>
+              <Field label="Confirm new password" secureTextEntry value={pw.confirmPassword} onChangeText={(v) => { setPw({ ...pw, confirmPassword: v }); p.clearField("confirmPassword"); }} error={p.fields.confirmPassword} />
               {p.error ? <Note kind="error">{p.error}</Note> : null}
-              <Button label="Change password" kind="outline" busy={p.busy} onPress={() => p.run(async () => { await api("farmer/password", "POST", pw); setPw({ current: "", password: "" }); setSaved("Password changed."); })} />
+              <Button label="Change password" kind="outline" busy={p.busy} onPress={() => {
+                const errs: Record<string, string> = {};
+                if (!pw.current) errs.current = "Enter your current password";
+                const pwErr = validatePassword(pw.password);
+                if (pwErr) errs.password = pwErr;
+                else if (pw.current === pw.password) errs.password = "Choose a different password from your current one";
+                const confirmErr = validateConfirmPassword(pw.password, pw.confirmPassword);
+                if (confirmErr) errs.confirmPassword = confirmErr;
+                if (hasErrors(errs)) {
+                  p.fail("Please check the highlighted fields.", errs);
+                  return;
+                }
+                p.run(async () => {
+                  await api("farmer/password", "POST", pw);
+                  setPw({ current: "", password: "", confirmPassword: "" });
+                  setSaved("Password changed.");
+                });
+              }} />
             </Card>
             {saved ? <Note kind="ok">{saved}</Note> : null}
           </>

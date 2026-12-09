@@ -9,7 +9,7 @@ export type Q = <T = any>(sql: string, params?: unknown[]) => Promise<T[]>;
 type Db = { q: Q; tx: <T>(fn: (q: Q) => Promise<T>) => Promise<T> };
 
 async function connect(): Promise<Db> {
-  const url = process.env.DATABASE_URL;
+  const url = process.env.PGLITE_DIR ? "" : process.env.DATABASE_URL;
   if (url) {
     const { Pool, types } = await import("pg");
     types.setTypeParser(1082, (v) => v); // DATE stays YYYY-MM-DD

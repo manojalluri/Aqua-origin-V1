@@ -2,9 +2,10 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { Phone } from "lucide-react";
+import { Eye, EyeOff, Phone } from "lucide-react";
 import { api, useApi, useSubmit } from "@/lib/client";
 import { fmtDate, num, type Status } from "@/lib/shared";
+import { hasErrors, validateConfirmPassword, validateMobile, validatePassword } from "@/lib/validation";
 import { Alert, btn, Button, Card, CardTitle, Confirm, DataTable, Details, Empty, ErrorState, Input, Loading, Modal, PageHeader, Pill, StatusBadge, useToast } from "@/components/ui";
 
 export default function Farmer() {
@@ -12,9 +13,11 @@ export default function Farmer() {
   const { data: x, error, loading, reload } = useApi(`admin/farmers/${id}`);
   const [dialog, setDialog] = useState<"active" | "password" | "mobile" | null>(null);
   const [value, setValue] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const f = useSubmit();
   const toast = useToast();
-  const open = (d: typeof dialog) => (f.reset(), setValue(""), setDialog(d));
+  const open = (d: typeof dialog) => (f.reset(), setValue(""), setConfirm(""), setShowPw(false), setDialog(d));
   const done = async (msg: string) => { await reload(); setDialog(null); toast(msg); };
 
   if (loading) return <Loading />;
@@ -35,7 +38,7 @@ export default function Farmer() {
           <img src={x.photo} alt="" className="mb-2 size-20 rounded-full object-cover" />
         )}
         <Details items={[
-          ["Full name", x.name], ["Mobile number", x.mobile], ["Village", x.village], ["Mandal", x.mandal],
+          ["Full name", x.name], ["Mobile number", x.mobile], ["Email address", x.email || "Not provided"], ["Village", x.village], ["Mandal", x.mandal],
           ["District", x.district], ["State", x.state], ["Full address", x.address],
         ]} />
       </Card>
@@ -73,14 +76,42 @@ export default function Farmer() {
           <Alert kind="warning">Confirm the farmer&rsquo;s identity by phone before making this change. They will be signed out.</Alert>
           <form noValidate className="space-y-3" onSubmit={(e) => {
             e.preventDefault();
+            const errs: Record<string, string> = {};
+            if (dialog === "password") {
+              const pwErr = validatePassword(value);
+              if (pwErr) errs.password = pwErr;
+              const confirmErr = validateConfirmPassword(value, confirm);
+              if (confirmErr) errs.confirmPassword = confirmErr;
+            } else {
+              const mobileErr = validateMobile(value);
+              if (mobileErr) errs.mobile = mobileErr;
+            }
+            if (hasErrors(errs)) {
+              f.fail("Please check the highlighted fields.", errs);
+              return;
+            }
             f.run(async () => {
               await api(`admin/farmers/${id}/account`, "POST", { [dialog]: value });
               await done(dialog === "password" ? "Password reset" : "Mobile number changed");
             });
           }}>
-            {dialog === "password"
-              ? <Input label="New temporary password" value={value} onChange={(e) => setValue(e.target.value)} error={f.fields.password} autoComplete="off" hint="At least 8 characters, with a letter and a number." />
-              : <Input label="New mobile number" inputMode="numeric" maxLength={10} value={value} onChange={(e) => setValue(e.target.value.replace(/\D/g, ""))} error={f.fields.mobile} />}
+            {dialog === "password" ? (
+              <>
+                <Input label="New temporary password" type={showPw ? "text" : "password"} value={value}
+                  onChange={(e) => { setValue(e.target.value); f.clearField("password"); }} error={f.fields.password}
+                  autoComplete="off" hint="At least 8 characters, with a letter and a number."
+                  action={
+                    <button type="button" aria-label={showPw ? "Hide password" : "Show password"} onClick={() => setShowPw(!showPw)} className="grid size-9 place-items-center rounded-lg text-muted hover:bg-mist">
+                      {showPw ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
+                    </button>
+                  } />
+                <Input label="Confirm temporary password" type={showPw ? "text" : "password"} value={confirm}
+                  onChange={(e) => { setConfirm(e.target.value); f.clearField("confirmPassword"); }} error={f.fields.confirmPassword} autoComplete="off" />
+              </>
+            ) : (
+              <Input label="New mobile number" inputMode="numeric" maxLength={10} value={value}
+                onChange={(e) => { setValue(e.target.value.replace(/\D/g, "")); f.clearField("mobile"); }} error={f.fields.mobile} />
+            )}
             <Alert>{f.error}</Alert>
             <Button type="submit" busy={f.busy} className="w-full">Save</Button>
           </form>

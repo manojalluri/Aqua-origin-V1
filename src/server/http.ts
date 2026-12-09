@@ -42,6 +42,8 @@ const required = (label: string, max: number, min = 1) =>
 export const V = {
   text: required,
   mobile: z.string({ error: "Mobile number is required" }).trim().regex(/^[6-9]\d{9}$/, "Enter a valid 10-digit mobile number"),
+  email: z.string({ error: "Email address is required" }).trim().min(1, "Email address is required").max(120, "Email address is too long")
+    .pipe(z.email("Enter a valid email address")).transform((s) => s.toLowerCase()),
   password: z.string({ error: "Password is required" }).min(8, "Use at least 8 characters").max(100, "Password is too long")
     .regex(/[A-Za-z]/, "Include at least one letter").regex(/\d/, "Include at least one number"),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date")

@@ -6,9 +6,11 @@ import { SvgXml } from "react-native-svg";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api, saveToken, useSubmit } from "../api";
 import { ART } from "../art";
+import { LocationFields } from "../locationPicker";
+import { hasErrors, validateConfirmPassword, validateEmail, validateMobile, validateOtp, validatePassword, validateProfileFields } from "../validation";
 import { Art, Button, C, Field, font, Icon, Note, ORANGE, PATH, T } from "../ui";
 
-const EMPTY = { name: "", mobile: "", password: "", confirmPassword: "", village: "", mandal: "", district: "", state: "Andhra Pradesh", address: "", otp: "" };
+const EMPTY = { name: "", mobile: "", email: "", password: "", confirmPassword: "", village: "", mandal: "", district: "", state: "Andhra Pradesh", address: "", otp: "", note: "" };
 
 function Boxed({ label, icon, error, right, ...p }: TextInputProps & { label: string; icon: string; error?: string; right?: ReactNode }) {
   return (
@@ -34,13 +36,26 @@ export function Auth({ onSignedIn }: { onSignedIn: () => void }) {
   const [mode, setMode] = useState<"login" | "register" | "reset">("login");
   const [d, setD] = useState(EMPTY);
   const [show, setShow] = useState(false);
-  const [info, setInfo] = useState<{ otp: boolean; company: { name: string; phone: string } }>();
+  const [info, setInfo] = useState<{ otp: boolean; emailReset?: boolean; company: { name: string; phone: string } }>();
   const [sent, setSent] = useState("");
+  const [resetDone, setResetDone] = useState("");
   const f = useSubmit();
   const top = useSafeAreaInsets().top;
   const { width } = useWindowDimensions();
-  const set = (k: keyof typeof EMPTY) => (v: string) => setD((x) => ({ ...x, [k]: v }));
-  const go = (m: typeof mode) => { setMode(m); setSent(""); };
+
+  const update = (patch: Partial<typeof EMPTY>) => {
+    setD((x) => ({ ...x, ...patch }));
+    for (const k of Object.keys(patch)) f.clearField(k);
+  };
+  const set = (k: keyof typeof EMPTY) => (v: string) =>
+    update({ [k]: k === "mobile" || k === "otp" ? v.replace(/\D/g, "") : v });
+
+  const go = (m: typeof mode) => {
+    f.reset();
+    setMode(m);
+    setSent("");
+    setResetDone("");
+  };
   useEffect(() => { api("public/info").then(setInfo).catch(() => {}); }, []);
 
   const finish = async (path: string, body: object) => {
@@ -51,18 +66,135 @@ export function Auth({ onSignedIn }: { onSignedIn: () => void }) {
     await saveToken(out.token);
     onSignedIn();
   };
-  const sendCode = () => f.run(async () => { await api("auth/otp", "POST", { mobile: d.mobile, purpose: mode === "reset" ? "reset" : "register" }); setSent("Code sent by SMS."); });
+
+  const sendCode = () => {
+    const mobileErr = validateMobile(d.mobile);
+    if (mobileErr) {
+      f.fail("Please check the highlighted fields.", { mobile: mobileErr });
+      return;
+    }
+    f.run(async () => {
+      await api("auth/otp", "POST", { mobile: d.mobile, purpose: mode === "reset" ? "reset" : "register" });
+      setSent("Code sent by SMS.");
+    });
+  };
+
+  const sendEmailCode = () => {
+    const emailErr = validateEmail(d.email);
+    if (emailErr) {
+      f.fail("Please check the highlighted fields.", { email: emailErr });
+      return;
+    }
+    f.run(async () => {
+      await api("auth/email-otp", "POST", { email: d.email.trim().toLowerCase() });
+      setSent("If an account exists for that email, a 6-digit recovery code has been sent.");
+    });
+  };
+
+  const handleLogin = () => {
+    const errs: Record<string, string> = {};
+    const mobileErr = validateMobile(d.mobile);
+    if (mobileErr) errs.mobile = mobileErr;
+    if (!d.password) errs.password = "Password is required";
+    if (hasErrors(errs)) {
+      f.fail("Please check the highlighted fields.", errs);
+      return;
+    }
+    f.run(() => finish("auth/login", { mobile: d.mobile, password: d.password }));
+  };
+
+  const handleRegister = () => {
+    const errs = validateProfileFields(d);
+    const mobileErr = validateMobile(d.mobile);
+    if (mobileErr) errs.mobile = mobileErr;
+    const emailErr = validateEmail(d.email);
+    if (emailErr) errs.email = emailErr;
+    const pwErr = validatePassword(d.password);
+    if (pwErr) errs.password = pwErr;
+    const confirmErr = validateConfirmPassword(d.password, d.confirmPassword);
+    if (confirmErr) errs.confirmPassword = confirmErr;
+    if (info?.otp) {
+      const otpErr = validateOtp(d.otp);
+      if (otpErr) errs.otp = otpErr;
+    }
+    if (hasErrors(errs)) {
+      f.fail("Please check the highlighted fields.", errs);
+      return;
+    }
+    f.run(() => finish("auth/register", { ...d, email: d.email.trim().toLowerCase() }));
+  };
+
+  const handleEmailReset = () => {
+    const errs: Record<string, string> = {};
+    const emailErr = validateEmail(d.email);
+    if (emailErr) errs.email = emailErr;
+    const otpErr = validateOtp(d.otp);
+    if (otpErr) errs.otp = otpErr;
+    const pwErr = validatePassword(d.password);
+    if (pwErr) errs.password = pwErr;
+    const confirmErr = validateConfirmPassword(d.password, d.confirmPassword);
+    if (confirmErr) errs.confirmPassword = confirmErr;
+    if (hasErrors(errs)) {
+      f.fail("Please check the highlighted fields.", errs);
+      return;
+    }
+    f.run(async () => {
+      await api("auth/reset-password-email", "POST", { email: d.email.trim().toLowerCase(), otp: d.otp, password: d.password, confirmPassword: d.confirmPassword });
+      setResetDone("Password updated! Sign in with your mobile number and new password.");
+      update({ otp: "", password: "", confirmPassword: "" });
+      setMode("login");
+    });
+  };
+
+  const handleOtpReset = () => {
+    const errs: Record<string, string> = {};
+    const mobileErr = validateMobile(d.mobile);
+    if (mobileErr) errs.mobile = mobileErr;
+    const otpErr = validateOtp(d.otp);
+    if (otpErr) errs.otp = otpErr;
+    const pwErr = validatePassword(d.password);
+    if (pwErr) errs.password = pwErr;
+    const confirmErr = validateConfirmPassword(d.password, d.confirmPassword);
+    if (confirmErr) errs.confirmPassword = confirmErr;
+    if (hasErrors(errs)) {
+      f.fail("Please check the highlighted fields.", errs);
+      return;
+    }
+    f.run(async () => {
+      await api("auth/reset-password", "POST", { mobile: d.mobile, otp: d.otp, password: d.password, confirmPassword: d.confirmPassword });
+      setResetDone("Password updated! Sign in with your new password.");
+      update({ otp: "", password: "", confirmPassword: "" });
+      setMode("login");
+    });
+  };
+
+  const handleRequestReset = () => {
+    const errs: Record<string, string> = {};
+    const emailErr = validateEmail(d.email);
+    if (emailErr) errs.email = emailErr;
+    if (d.note.trim().length > 200) errs.note = "Note is too long";
+    if (hasErrors(errs)) {
+      f.fail("Please check the highlighted fields.", errs);
+      return;
+    }
+    f.run(async () => {
+      await api("auth/request-password-reset", "POST", { email: d.email.trim().toLowerCase(), note: d.note.trim() });
+      setResetDone(`If an account exists for ${d.email.trim().toLowerCase()}, our team has received your password reset request and will contact you shortly.`);
+      update({ note: "" });
+    });
+  };
 
   const mobile = <Boxed label="Mobile number" icon={PATH.phone} placeholder="10-digit number" keyboardType="phone-pad" maxLength={10} value={d.mobile} onChangeText={set("mobile")} error={f.fields.mobile} />;
+  const emailField = <Field label="Email address" placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} value={d.email} onChangeText={set("email")} error={f.fields.email} />;
   const password = (
     <Boxed label={mode === "reset" ? "New password" : "Password"} icon={PATH.lock} placeholder="Your password" secureTextEntry={!show} autoCapitalize="none" value={d.password} onChangeText={set("password")} error={f.fields.password}
       right={<Pressable accessibilityRole="button" accessibilityLabel="Show or hide password" onPress={() => setShow(!show)} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon d={PATH.eye} color={C.muted} weight={2} /></Pressable>} />
   );
-  const otp = (
+  const otp = (onSend: () => void) => (
     <>
-      <Button label="Send verification code" kind="plain" onPress={sendCode} />
+      <Button label="Send verification code" kind="plain" onPress={onSend} />
       {sent ? <Note kind="ok">{sent}</Note> : null}
-      <Field label="Verification code" keyboardType="number-pad" maxLength={6} value={d.otp} onChangeText={set("otp")} error={f.fields.otp} />
+      <Field label="Verification code" placeholder="6-digit code" keyboardType="number-pad" maxLength={6} value={d.otp} onChangeText={set("otp")} error={f.fields.otp} />
     </>
   );
   const cta = (label: string, onPress: () => void) => (
@@ -95,40 +227,62 @@ export function Auth({ onSignedIn }: { onSignedIn: () => void }) {
 
         <View style={{ flex: 1, backgroundColor: "#fff", marginTop: -3, paddingTop: 9, paddingHorizontal: 24, paddingBottom: 24, gap: 8 }}>
           <T s={24} w={800}>{mode === "login" ? "Welcome back" : mode === "register" ? "Create account" : "Reset password"}</T>
-          <T c={C.muted} style={{ marginBottom: 4 }}>{mode === "login" ? "Farmer sign in" : mode === "register" ? "Tell us about you and your village" : "Get back into your account"}</T>
+          <T c={C.muted} style={{ marginBottom: 4 }}>{mode === "login" ? "Farmer sign in" : mode === "register" ? "Tell us about you and your village" : "Recover your account via email"}</T>
+          {resetDone && mode === "login" ? <Note kind="ok">{resetDone}</Note> : null}
           {mode === "login" ? (
             <>
               {mobile}{password}
               <View style={{ alignSelf: "flex-end" }}>{link("Forgot password?", () => go("reset"))}</View>
               {f.error ? <Note kind="error">{f.error}</Note> : null}
-              {cta("Login", () => f.run(() => finish("auth/login", { mobile: d.mobile, password: d.password })))}
+              {cta("Login", handleLogin)}
               <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 2 }}><T c={C.muted}>New to Aqua Origin?</T>{link("Create account", () => go("register"))}</View>
             </>
           ) : mode === "register" ? (
             <>
-              <Field label="Full name" value={d.name} onChangeText={set("name")} error={f.fields.name} />
+              <Field label="Full name" placeholder="Enter your full name" value={d.name} onChangeText={set("name")} error={f.fields.name} />
               {mobile}
-              <Field label="Village" value={d.village} onChangeText={set("village")} error={f.fields.village} />
-              <Field label="Mandal" value={d.mandal} onChangeText={set("mandal")} error={f.fields.mandal} />
-              <Field label="District" value={d.district} onChangeText={set("district")} error={f.fields.district} />
-              <Field label="State" value={d.state} onChangeText={set("state")} error={f.fields.state} />
-              <Field label="Full address" value={d.address} onChangeText={set("address")} error={f.fields.address} multiline />
+              {emailField}
+              <LocationFields value={d} errors={f.fields} onChange={update} />
+              <Field label="Full address" placeholder="Door no, street / landmark, pincode" value={d.address} onChangeText={set("address")} error={f.fields.address} multiline />
               {password}
+              <T s={12} c={C.muted}>At least 8 characters, with a letter and a number.</T>
               <Field label="Confirm password" secureTextEntry={!show} autoCapitalize="none" value={d.confirmPassword} onChangeText={set("confirmPassword")} error={f.fields.confirmPassword} />
-              {info?.otp ? otp : null}
+              {info?.otp ? otp(sendCode) : null}
               {f.error ? <Note kind="error">{f.error}</Note> : null}
-              {cta("Create my account", () => f.run(() => finish("auth/register", d)))}
+              {cta("Create my account", handleRegister)}
               {link("Back to sign in", () => go("login"))}
             </>
           ) : (
             <>
-              {info?.otp ? (
+              {info?.emailReset ? (
                 <>
-                  {mobile}{otp}{password}
+                  {emailField}
+                  {otp(sendEmailCode)}
+                  {password}
+                  <T s={12} c={C.muted}>At least 8 characters, with a letter and a number.</T>
+                  <Field label="Confirm new password" secureTextEntry={!show} autoCapitalize="none" value={d.confirmPassword} onChangeText={set("confirmPassword")} error={f.fields.confirmPassword} />
                   {f.error ? <Note kind="error">{f.error}</Note> : null}
-                  {cta("Change password", () => f.run(async () => { await api("auth/reset-password", "POST", { mobile: d.mobile, otp: d.otp, password: d.password }); go("login"); }))}
+                  {cta("Change password", handleEmailReset)}
                 </>
-              ) : <Note>Online password reset is not available yet. Please contact {info?.company.name ?? "Aqua Origin"}{info?.company.phone ? ` on ${info.company.phone}` : ""}.</Note>}
+              ) : info?.otp ? (
+                <>
+                  {mobile}{otp(sendCode)}{password}
+                  <T s={12} c={C.muted}>At least 8 characters, with a letter and a number.</T>
+                  <Field label="Confirm new password" secureTextEntry={!show} autoCapitalize="none" value={d.confirmPassword} onChangeText={set("confirmPassword")} error={f.fields.confirmPassword} />
+                  {f.error ? <Note kind="error">{f.error}</Note> : null}
+                  {cta("Change password", handleOtpReset)}
+                </>
+              ) : resetDone ? (
+                <Note kind="ok">{resetDone}</Note>
+              ) : (
+                <>
+                  <Note>Submit a reset request with your registered email and our team will contact you to set a new password.{info?.company.phone ? ` You can also call ${info.company.phone}.` : ""}</Note>
+                  {emailField}
+                  <Field label="Note for our team (optional)" placeholder="Mobile number or village name" value={d.note} onChangeText={set("note")} error={f.fields.note} multiline />
+                  {f.error ? <Note kind="error">{f.error}</Note> : null}
+                  {cta("Request password reset", handleRequestReset)}
+                </>
+              )}
               {link("Back to sign in", () => go("login"))}
             </>
           )}

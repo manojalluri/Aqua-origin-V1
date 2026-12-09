@@ -3,6 +3,7 @@ export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
   mobile TEXT NOT NULL UNIQUE,
+  email TEXT,
   name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('farmer','admin','super_admin')),
@@ -11,7 +12,9 @@ CREATE TABLE IF NOT EXISTS users (
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
 CREATE INDEX IF NOT EXISTS users_role_idx ON users (role, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users (lower(email)) WHERE email IS NOT NULL AND email <> '';
 
 CREATE TABLE IF NOT EXISTS farmer_profiles (
   user_id INT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -220,6 +223,17 @@ CREATE TABLE IF NOT EXISTS farm_content (
   data JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS password_reset_requests (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','resolved','dismissed')),
+  note TEXT NOT NULL DEFAULT '',
+  resolved_by INT REFERENCES users(id),
+  resolved_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS pw_reset_req_idx ON password_reset_requests (status, created_at DESC);
 `;
 
 // On Supabase, tables are reachable through its public REST API unless Row Level
@@ -229,5 +243,5 @@ export const TABLES = [
   "users", "farmer_profiles", "sessions", "otp_codes", "auth_attempts", "prawn_counts", "price_lists",
   "prawn_prices", "price_history", "selling_requests", "request_events", "notifications",
   "notification_recipients", "admin_activity_logs", "company_settings",
-  "market_rates", "consultants", "consultant_calls", "articles", "farm_content",
+  "market_rates", "consultants", "consultant_calls", "articles", "farm_content", "password_reset_requests",
 ];

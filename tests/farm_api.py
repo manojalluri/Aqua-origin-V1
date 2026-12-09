@@ -17,7 +17,7 @@ def check(name, ok):
 
 M = {"x-aqua-client": "mobile"}
 def register(mobile, name):
-    return call("POST", "auth/register", {"name": name, "mobile": mobile, "password": "Farmer123", "confirmPassword": "Farmer123", "village": "Undi", "mandal": "Undi", "district": "West Godavari", "state": "Andhra Pradesh", "address": "1-2 Main road"}, M)
+    return call("POST", "auth/register", {"name": name, "mobile": mobile, "email": f"{mobile}@example.com", "password": "Farmer123", "confirmPassword": "Farmer123", "village": "Undi", "mandal": "Undi", "district": "West Godavari", "state": "Andhra Pradesh", "address": "1-2 Main road"}, M)
 s, a, _ = register("9876500001", "Farmer One"); check("mobile register returns a token", s == 200 and "token" in a)
 s, b, _ = register("9876500002", "Farmer Two")
 A = {**M, "authorization": "Bearer " + a["token"]}; B = {**M, "authorization": "Bearer " + b["token"]}

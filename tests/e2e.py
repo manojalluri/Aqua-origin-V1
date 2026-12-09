@@ -49,10 +49,12 @@ with sync_playwright() as p:
     f.get_by_role("button", name="Create account").click()
     expect(f.get_by_text("Mobile number is required").or_(f.get_by_text("Enter a valid 10-digit mobile number"))).to_be_visible()
     check("S1 empty registration is rejected with field messages", True)
-    for label, value in [("Farmer full name", "Ravi Kumar"), ("Mobile number", "9876543210"), ("Password", "prawn1234"),
-                         ("Confirm password", "prawn1234"), ("Village", "Mogallu"), ("Mandal", "Palakoderu"),
-                         ("District", "West Godavari"), ("Full address", "D.No 4-12, Main Road, Mogallu 534237")]:
+    for label, value in [("Farmer full name", "Ravi Kumar"), ("Mobile number", "9876543210"), ("Email address", "ravi@example.com"),
+                         ("Password", "prawn1234"), ("Confirm password", "prawn1234"), ("Village", "Mogallu"),
+                         ("Full address", "D.No 4-12, Main Road, Mogallu 534237")]:
         f.get_by_label(label, exact=True).fill(value)
+    f.get_by_label("District", exact=True).select_option("West Godavari")
+    f.get_by_label("Mandal", exact=True).select_option("Palakoderu")
     f.get_by_role("button", name="Create account").click()
     f.wait_for_url("**/home*")
     expect(f.get_by_text("Welcome, Ravi Kumar")).to_be_visible()
@@ -178,7 +180,7 @@ with sync_playwright() as p:
 
     # ---- Access control ----
     other = browser.new_context()
-    reg = dict(name="=HYPERLINK(evil)", mobile="9123456780", password="prawn1234", confirmPassword="prawn1234",
+    reg = dict(name="=HYPERLINK(evil)", mobile="9123456780", email="other@example.com", password="prawn1234", confirmPassword="prawn1234",
                village="Undi", mandal="Undi", district="West Godavari", state="Andhra Pradesh", address="Near temple, Undi")
     check("second farmer registers", call(other, "POST", "auth/register", reg).status == 200)
     check("duplicate mobile rejected", call(other, "POST", "auth/register", reg).status == 409)

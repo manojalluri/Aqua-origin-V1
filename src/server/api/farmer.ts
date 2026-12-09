@@ -24,7 +24,7 @@ const NOTIF = `SELECT n.id, n.title, n.body, n.category, n.published_at, n.reque
 
 const getProfile = async (userId: number) => {
   const [p] = await q(
-    `SELECT u.name, u.mobile, u.created_at, p.village, p.mandal, p.district, p.state, p.address, p.photo
+    `SELECT u.name, u.mobile, COALESCE(u.email, '') AS email, u.created_at, p.village, p.mandal, p.district, p.state, p.address, p.photo
      FROM users u JOIN farmer_profiles p ON p.user_id = u.id WHERE u.id = $1`,
     [userId],
   );
@@ -33,6 +33,7 @@ const getProfile = async (userId: number) => {
 
 const profileSchema = z.object({
   ...profileFields,
+  email: z.union([z.literal(""), V.email]).optional(),
   photo: z.string().max(250_000, "Photo is too large").regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/, "Unsupported photo").nullable().optional(),
 });
 
@@ -78,14 +79,19 @@ export const farmerRoutes: Route[] = [
 
   ["PUT", "farmer/profile", farmer(async (req, { user }) => {
     const d = await body(req, profileSchema);
-    await tx(async (q) => {
-      await q("UPDATE users SET name = $2 WHERE id = $1", [user.id, d.name]);
-      await q(
-        `UPDATE farmer_profiles SET village = $2, mandal = $3, district = $4, state = $5, address = $6,
-           photo = CASE WHEN $7::boolean THEN $8::text ELSE photo END, updated_at = now() WHERE user_id = $1`,
-        [user.id, d.village, d.mandal, d.district, d.state, d.address, d.photo !== undefined, d.photo ?? null],
-      );
-    });
+    try {
+      await tx(async (q) => {
+        await q("UPDATE users SET name = $2, email = COALESCE(NULLIF($3, ''), email) WHERE id = $1", [user.id, d.name, d.email ?? ""]);
+        await q(
+          `UPDATE farmer_profiles SET village = $2, mandal = $3, district = $4, state = $5, address = $6,
+             photo = CASE WHEN $7::boolean THEN $8::text ELSE photo END, updated_at = now() WHERE user_id = $1`,
+          [user.id, d.village, d.mandal, d.district, d.state, d.address, d.photo !== undefined, d.photo ?? null],
+        );
+      });
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new HttpError(409, "That email address is already registered.", { email: "Already registered" });
+      throw e;
+    }
   })],
 
   ["POST", "farmer/profile/otp", farmer(async (req) => {
@@ -112,8 +118,18 @@ export const farmerRoutes: Route[] = [
   })],
 
   ["POST", "farmer/password", farmer(async (req, { user }) => {
-    const d = await body(req, z.object({ current: z.string().min(1, "Enter your current password"), password: V.password }));
+    const d = await body(req, z.object({
+      current: z.string({ error: "Enter your current password" }).min(1, "Enter your current password"),
+      password: V.password,
+      confirmPassword: z.string().optional(),
+    }).refine((x) => x.confirmPassword === undefined || x.password === x.confirmPassword, {
+      path: ["confirmPassword"],
+      message: "Passwords do not match",
+    }));
     await checkPassword(user.id, d.current, "current");
+    if (d.current === d.password) {
+      throw new HttpError(400, "Please check the highlighted fields.", { password: "Choose a different password from your current one" });
+    }
     await q("UPDATE users SET password_hash = $2 WHERE id = $1", [user.id, await hashPassword(d.password)]);
     await q("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", [user.id, await currentTokenHash("farmer")]);
   })],
