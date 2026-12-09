@@ -22,7 +22,7 @@ async function connect(): Promise<Db> {
       u.searchParams.delete("sslmode"); // otherwise it overrides the settings below
       connectionString = u.toString();
     }
-    const pool = new Pool({ connectionString, max: 10, ...(ca ? { ssl: { ca } } : {}) });
+    const pool = new Pool({ connectionString, max: process.env.VERCEL ? 3 : 10, ...(ca ? { ssl: { ca } } : {}) });
     const q: Q = async (sql, params) => (await pool.query(sql, params as any[])).rows;
     const client = await pool.connect();
     try {
