@@ -1,0 +1,22 @@
+# Settings Render reads to host the Aqua Origin server and admin panel.
+services:
+  - type: web
+    name: aqua-origin
+    runtime: node
+    region: singapore
+    plan: free   # sleeps when idle; change to starter before real farmers use it
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_CA_CERT
+        sync: false
+      - key: ADMIN_MOBILE
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

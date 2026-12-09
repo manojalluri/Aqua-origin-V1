@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("./fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("./fonts/plus-jakarta-sans-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* Brand colours from the design canvas: change them here and the whole app follows. */
+@theme {
+  --color-deep: #062f3a;     /* large figures */
+  --color-ocean: #0b7285;    /* primary teal */
+  --color-sea: #0b7285;      /* links, highlights */
+  --color-sky-brand: #12b5b0;
+  --color-aqua: #12b5b0;     /* focus and accents */
+  --color-aqua-soft: #e6f7f6;
+  --color-flame: #b83a18;    /* red-orange: publish and alerts */
+  --color-flame-soft: #fff0ea;
+  --color-navy: #0d2228;     /* body text */
+  --color-muted: #4b666b;
+  --color-mist: #f0f8f7;
+  --color-line: #dbeae8;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Telugu", sans-serif;
+  --shadow-card: 0 10px 24px -22px rgb(6 47 58 / 0.55);
+  --shadow-lift: 0 2px 4px rgb(6 47 58 / 0.05), 0 22px 44px -20px rgb(6 47 58 / 0.34);
+}
+
+html { -webkit-text-size-adjust: 100%; }
+body {
+  color: var(--color-navy);
+  font-family: var(--font-sans);
+  background-color: #f1f8f7;
+}
+h1, h2 { letter-spacing: -0.015em; }
+:focus-visible { outline: 3px solid var(--color-aqua); outline-offset: 2px; }
+button:not(:disabled), [role="button"], select, summary { cursor: pointer; }
+dialog { margin: auto; }
+dialog::backdrop { background: rgb(6 47 58 / 0.55); backdrop-filter: blur(3px); }
+
+@utility bg-brand {
+  background-image: linear-gradient(135deg, #12b5b0 0%, #0c7c8c 48%, #074e63 100%);
+}
+@utility bg-flame-grad {
+  background-image: linear-gradient(135deg, #cf3d1c 0%, #e2512b 55%, #ff6b45 100%);
+}
+@utility text-brand-grad {
+  background: linear-gradient(120deg, #0b7285, #12b5b0);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.input {
+  width: 100%; min-height: 2.75rem; border: 1px solid #c6dcda; border-radius: 10px;
+  background: #fff; padding: 0.55rem 0.75rem; font-size: 0.875rem; color: var(--color-navy);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+@media (max-width: 767px) { .input { font-size: 1rem; } }
+.input::placeholder { color: #7b8f93; }
+.input:hover:not(:disabled) { border-color: #9fc7c4; }
+.input:focus { border-color: var(--color-sea); box-shadow: 0 0 0 4px rgb(18 181 176 / 0.18); outline: none; }
+.input[aria-invalid="true"] { border-color: #dc2626; }
+.input:disabled { background: var(--color-mist); color: var(--color-muted); }
+.input.has-icon { padding-left: 2.75rem; }
+.input.has-action { padding-right: 3rem; }
+
+@media (prefers-reduced-motion: no-preference) {
+  main { animation: rise 0.28s ease-out; }
+  @keyframes rise { from { opacity: 0.4; transform: translateY(6px); } }
+}
+
+/* Tall, soft sign-in fields from the design. */
+.admin-login .input { min-height: 58px; border-radius: 16px; background: #f4faf9; font-size: 1rem; }
+.admin-login .input.has-icon { padding-left: 3.25rem; }
+.admin-login form .relative > svg:first-child {
+  left: 9px; width: 40px; height: 40px; padding: 10px; border-radius: 12px; background: #fff;
+  box-shadow: 0 6px 12px -8px rgb(7 94 105 / 0.7);
+}
+.admin-login .input.has-icon { padding-left: 3.9rem; }
